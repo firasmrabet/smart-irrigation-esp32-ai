@@ -19,8 +19,17 @@ volatile uint32_t lastServerContact=0;
 volatile int lastHttpCode=0;
 Servo nozzle; DHTesp dht;
 uint64_t currentId=0; int phase=0,currentZone=0; bool latched=false;
-uint32_t phaseStart=0,durationMs=0,lastRead=0,lastEnd[2]={0,0},budget=0;
+uint32_t phaseStart=0,durationMs=0,lastRead=0,lastEnd[2]={0,0},budget=0,servoDetachAt=0;
 Snapshot sensors;
+
+void moveNozzle(int angle){
+  if(!nozzle.attached()){
+    nozzle.setPeriodHertz(50);
+    nozzle.attach(PIN_SERVO,500,2400);
+  }
+  nozzle.write(angle);
+  servoDetachAt=millis()+800; // Coupe le PWM apres positionnement : evite le courant de blocage pendant l'arrosage
+}
 
 void pump(bool on){
   bool active=on&&!DRY_RUN;
@@ -40,7 +49,7 @@ void pump(bool on){
 void endCycle(int result){
   pump(false);
   if((phase==1||phase==2)&&currentZone>=1&&currentZone<=2)lastEnd[currentZone-1]=millis();
-  nozzle.write(NEUTRAL_ANGLE);
+  moveNozzle(NEUTRAL_ANGLE);
   currentZone=0;
   phase=result;
 }
@@ -56,15 +65,18 @@ void readSensors(){
   sensors.z1=SOIL1_DRY!=SOIL1_WET?moisture(r1,SOIL1_DRY,SOIL1_WET):0;
   sensors.z2=SOIL2_DRY!=SOIL2_WET?moisture(r2,SOIL2_DRY,SOIL2_WET):0;
 
-  TempAndHumidity t=dht.getTempAndHumidity();
-  bool dhtOk=(dht.getStatus()==DHTesp::ERROR_NONE)&&isfinite(t.temperature)&&isfinite(t.humidity);
-  if(dhtOk){
-    sensors.temp=constrain(t.temperature,-40.0f,85.0f);
-    sensors.humidity=constrain(t.humidity,0.0f,100.0f);
-  }else{
-    sensors.temp=0.0f;
-    sensors.humidity=0.0f;
-    if(DHT_REQUIRED){sensors.valid1=false;sensors.valid2=false;}
+  bool dhtOk=false;
+  if(phase!=1&&phase!=2){
+    TempAndHumidity t=dht.getTempAndHumidity();
+    dhtOk=(dht.getStatus()==DHTesp::ERROR_NONE)&&isfinite(t.temperature)&&isfinite(t.humidity);
+    if(dhtOk){
+      sensors.temp=constrain(t.temperature,-40.0f,85.0f);
+      sensors.humidity=constrain(t.humidity,0.0f,100.0f);
+    }else{
+      sensors.temp=0.0f;
+      sensors.humidity=0.0f;
+      if(DHT_REQUIRED){sensors.valid1=false;sensors.valid2=false;}
+    }
   }
 
   Serial.printf("raw1=%d raw2=%d | soil1=%.1f%%(%d) soil2=%.1f%%(%d) | T=%.1fC H=%.0f%%(dht=%s err=%d) | WiFi=%d(%ddBm) HTTP=%d DRY_RUN=%d\n",
@@ -142,7 +154,7 @@ void networkTask(void*){
       http.end();
       client.stop();
     }
-    vTaskDelay(pdMS_TO_TICKS(600));
+    vTaskDelay(pdMS_TO_TICKS((s.phase==1||s.phase==2)?1500:600));
   }
 }
 
@@ -156,19 +168,19 @@ void setup(){
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_SOIL1,ADC_11db);
   analogSetPinAttenuation(PIN_SOIL2,ADC_11db);
-  nozzle.setPeriodHertz(50);
-  nozzle.attach(PIN_SERVO,500,2400);
-  nozzle.write(NEUTRAL_ANGLE);
+  moveNozzle(NEUTRAL_ANGLE);
   dht.setup(PIN_DHT,DHTesp::DHT22);
   commands=xQueueCreate(1,sizeof(Command));
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
+  WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
   xTaskCreatePinnedToCore(networkTask,"network",10000,nullptr,1,nullptr,0);
 }
 
 void loop(){
   uint32_t now=millis();
+  if(servoDetachAt&&(int32_t)(now-servoDetachAt)>=0){nozzle.detach();servoDetachAt=0;}
   sensors.tank=ENABLE_FLOAT_SWITCH?(digitalRead(PIN_FLOAT)==LOW):MANUAL_TANK_CONFIRMED;
   bool physicalStop=ENABLE_STOP_BUTTON&&(digitalRead(PIN_STOP)==HIGH);
   if(physicalStop)latched=true;
@@ -184,7 +196,7 @@ void loop(){
         currentId=cmd.id;
         if(linked&&!latched&&cmd.zone>=1&&cmd.zone<=2){
           pump(false);currentZone=cmd.zone;
-          nozzle.write(currentZone==1?ZONE1_ANGLE:ZONE2_ANGLE);phase=6;
+          moveNozzle(currentZone==1?ZONE1_ANGLE:ZONE2_ANGLE);phase=6;
         }else phase=5;
       }
     }else{
@@ -195,7 +207,7 @@ void loop(){
         if(phase!=1&&phase!=2){currentId=cmd.id;phase=5;}
       }else{
         currentId=cmd.id;currentZone=cmd.zone;durationMs=cmd.durationMs;budget+=durationMs;pump(false);
-        nozzle.write(currentZone==1?ZONE1_ANGLE:ZONE2_ANGLE);phase=1;phaseStart=now;
+        moveNozzle(currentZone==1?ZONE1_ANGLE:ZONE2_ANGLE);phase=1;phaseStart=now;
       }
     }
   }
