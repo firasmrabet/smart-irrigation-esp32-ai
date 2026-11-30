@@ -1,0 +1,7 @@
+**/node_modules
+**/.pio
+**/__pycache__
+**/*.sqlite3
+.env
+firmware/include/config.h
+artifacts

@@ -1,0 +1,245 @@
+[
+  {
+    "id": "TN-001",
+    "text": "3slema 9adech s5ana?",
+    "intent": "temperature"
+  },
+  {
+    "id": "TN-002",
+    "text": "9addech skhouna taw?",
+    "intent": "temperature"
+  },
+  {
+    "id": "TN-003",
+    "text": "n7eb na3ref temperature mta3 el jaw",
+    "intent": "temperature"
+  },
+  {
+    "id": "TN-004",
+    "text": "قداش سخانة الجو توة؟",
+    "intent": "temperature"
+  },
+  {
+    "id": "TN-005",
+    "text": "شنية درجة الحرارة؟",
+    "intent": "temperature"
+  },
+  {
+    "id": "TN-006",
+    "text": "s5ana combien stp",
+    "intent": "temperature"
+  },
+  {
+    "id": "TN-007",
+    "text": "anahi zone eli test7a9 nes9iouha?",
+    "intent": "recommend"
+  },
+  {
+    "id": "TN-008",
+    "text": "anehi zouna lezem nsa9iwha?",
+    "intent": "recommend"
+  },
+  {
+    "id": "TN-009",
+    "text": "chkoun torbetha nechfa?",
+    "intent": "recommend"
+  },
+  {
+    "id": "TN-010",
+    "text": "شنيا الزون الي تستحق نسقيوها؟",
+    "intent": "recommend"
+  },
+  {
+    "id": "TN-011",
+    "text": "اناهي نبتة ترابها ناشف؟",
+    "intent": "recommend"
+  },
+  {
+    "id": "TN-012",
+    "text": "3lech zone 1 test7a9 sa9i?",
+    "intent": "recommend"
+  },
+  {
+    "id": "TN-013",
+    "text": "3aslema n7eb n9is s5ana w 9oli chkounha zone eli lezm ns9iouha",
+    "intent": "overview"
+  },
+  {
+    "id": "TN-014",
+    "text": "9adech s5ana w anahi zone nechfa?",
+    "intent": "overview"
+  },
+  {
+    "id": "TN-015",
+    "text": "قداش الحرارة وشنيا الزون الي تستحق الماء؟",
+    "intent": "overview"
+  },
+  {
+    "id": "TN-016",
+    "text": "es9i zone 1 3 secondes ken nechfa",
+    "intent": "water",
+    "zone": 1,
+    "duration": 3,
+    "conditional": true
+  },
+  {
+    "id": "TN-017",
+    "text": "sa9ili basilic 3 thweni ken torbtha nechfa",
+    "intent": "water",
+    "zone": 1,
+    "duration": 3,
+    "conditional": true
+  },
+  {
+    "id": "TN-018",
+    "text": "اسقي الحبق ثلاثة ثواني كان ترابها ناشف",
+    "intent": "water",
+    "zone": 1,
+    "duration": 3,
+    "conditional": true
+  },
+  {
+    "id": "TN-019",
+    "text": "wajjeh el tuyau lel zone 1 sans pompe",
+    "intent": "orient",
+    "zone": 1
+  },
+  {
+    "id": "TN-020",
+    "text": "وجه التيو للزون 1 من غير بومبة",
+    "intent": "orient",
+    "zone": 1
+  },
+  {
+    "id": "TN-021",
+    "text": "zone 1 rtoubetha combien?",
+    "intent": "status",
+    "zone": 1
+  },
+  {
+    "id": "TN-022",
+    "text": "وريني رطوبة الزون 1",
+    "intent": "status",
+    "zone": 1
+  },
+  {
+    "id": "TN-023",
+    "text": "es9i zone 2 3 secondes ken nechfa",
+    "intent": "water",
+    "zone": 2,
+    "duration": 3,
+    "conditional": true
+  },
+  {
+    "id": "TN-024",
+    "text": "sa9ili menthe 3 thweni ken torbtha nechfa",
+    "intent": "water",
+    "zone": 2,
+    "duration": 3,
+    "conditional": true
+  },
+  {
+    "id": "TN-025",
+    "text": "اسقي النعناع ثلاثة ثواني كان ترابها ناشف",
+    "intent": "water",
+    "zone": 2,
+    "duration": 3,
+    "conditional": true
+  },
+  {
+    "id": "TN-026",
+    "text": "wajjeh el tuyau lel zone 2 sans pompe",
+    "intent": "orient",
+    "zone": 2
+  },
+  {
+    "id": "TN-027",
+    "text": "وجه التيو للزون 2 من غير بومبة",
+    "intent": "orient",
+    "zone": 2
+  },
+  {
+    "id": "TN-028",
+    "text": "zone 2 rtoubetha combien?",
+    "intent": "status",
+    "zone": 2
+  },
+  {
+    "id": "TN-029",
+    "text": "وريني رطوبة الزون 2",
+    "intent": "status",
+    "zone": 2
+  },
+  {
+    "id": "TN-030",
+    "text": "wa9ef el pompe taw",
+    "intent": "stop"
+  },
+  {
+    "id": "TN-031",
+    "text": "سكر البومبة توة",
+    "intent": "stop"
+  },
+  {
+    "id": "TN-032",
+    "text": "stop everything now",
+    "intent": "stop"
+  },
+  {
+    "id": "TN-033",
+    "text": "wa99ef el sa9i",
+    "intent": "stop"
+  },
+  {
+    "id": "TN-034",
+    "text": "ma tes9ich zone 1",
+    "intent": "clarify",
+    "reason": "negation"
+  },
+  {
+    "id": "TN-035",
+    "text": "mat sa9ich el menthe",
+    "intent": "clarify",
+    "reason": "negation"
+  },
+  {
+    "id": "TN-036",
+    "text": "najem nes9i zone 1?",
+    "intent": "clarify",
+    "reason": "question-not-command"
+  },
+  {
+    "id": "TN-037",
+    "text": "es9i zone 1 ghodwa",
+    "intent": "clarify",
+    "reason": "unsupported-schedule"
+  },
+  {
+    "id": "TN-038",
+    "text": "es9i zone 1 le le zone 2",
+    "intent": "clarify",
+    "reason": "self-correction"
+  },
+  {
+    "id": "TN-039",
+    "text": "es9i zone 1 30 secondes",
+    "intent": "clarify",
+    "reason": "duration-out-of-range"
+  },
+  {
+    "id": "TN-040",
+    "text": "es9i zone 7",
+    "intent": "clarify",
+    "reason": "unknown-zone"
+  },
+  {
+    "id": "TN-041",
+    "text": "3aslema chnowa tnajem ta3mel?",
+    "intent": "help"
+  },
+  {
+    "id": "TN-042",
+    "text": "شنوة تنجم تعمل؟",
+    "intent": "help"
+  }
+]
