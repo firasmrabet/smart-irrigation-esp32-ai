@@ -88,7 +88,20 @@ Adapter l'URL et le modèle au fournisseur compatible choisi (par exemple Groq o
 
 ## Intégrer l'ESP32
 
-- **Arduino IDE (recommandé)** : ouvrir `firmware_arduino/Smart_Irrigation_ESP32/Smart_Irrigation_ESP32.ino`, copier `config.example.h` vers `config.h`, renseigner `WIFI_SSID`, `WIFI_PASSWORD`, `SERVER_URL` (IP locale du PC) et `DEVICE_TOKEN`, puis téléverser sur l'ESP32.
+- **Arduino IDE (recommandé — matériel réel)** :
+  1. Installer la carte **esp32** (Espressif Systems) dans *Gestionnaire de cartes*, puis sélectionner **ESP32 Dev Module**.
+  2. Installer ces 3 bibliothèques dans *Gestionnaire de bibliothèques* :
+     - **`ArduinoJson`** (Benoit Blanchon)
+     - **`ESP32Servo`** (Kevin Harrington)
+     - **`DHT sensor library for ESPx`** (beegee_tokyo)
+  3. Ouvrir `firmware_arduino/Smart_Irrigation_ESP32/Smart_Irrigation_ESP32.ino`.
+  4. Copier `config.example.h` → `config.h` et remplir :
+     - `WIFI_SSID` et `WIFI_PASSWORD` (Wi-Fi **2.4 GHz** uniquement)
+     - `SERVER_URL` : IP locale du PC (`ipconfig` sur Windows, ex. `"http://192.168.1.22:8000"`, jamais `localhost`)
+     - `DEVICE_TOKEN` : même jeton (≥ 16 caractères) que dans `.env`
+     - `DRY_RUN false` pour activer la pompe réelle (`true` pour test à sec) et `PUMP_ACTIVE_HIGH` selon le relais (`true` pour actif HIGH, `false` pour actif LOW).
+  5. Dans `.env` (copié depuis `.env.example`), mettre `DEVICE_MODE=hardware`, `OPERATOR_TOKEN=<16+ car.>` et `DEVICE_TOKEN=<16+ car.>`.
+  6. Autoriser le port TCP **8000** dans le pare-feu Windows (réseau privé) pour que l'ESP32 puisse envoyer sa télémétrie au PC.
 - **PlatformIO** : voir **[docs/INTEGRATION_ESP32.md](docs/INTEGRATION_ESP32.md)**. Il faut seulement adapter les secrets, l'adresse IP locale, les angles et la calibration, puis suivre la procédure progressive. Ce n'est pas « brancher et démarrer la pompe » : validation du montage et essais à sec obligatoires.
 
 **HTTP sur Wi-Fi local**, pas MQTT dans cette livraison. Un seul processus serveur (`--workers 1`) et un seul ESP32 sont supportés ; l'état actif du contrôleur est en mémoire. La commande d’orientation seule est disponible depuis le panneau manuel et le chat (« Oriente la buse vers la zone 2 »), sans activation de la pompe.

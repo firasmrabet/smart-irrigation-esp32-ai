@@ -5,7 +5,54 @@
 #include <ESP32Servo.h>
 #include <DHTesp.h>
 #include <Preferences.h>
+#include <esp_system.h>
 #include "config.h"
+
+// =====================================================================
+// REGLAGES (surchargeables dans config.h)
+// Principe : ne JAMAIS superposer les pics de courant (servo, pompe, WiFi).
+// Sequence d'un arrosage :
+//   1) servo balaye doucement  2) stabilisation  3) PWM servo COUPE
+//   4) pause  5) attente fin d'emission WiFi  6) pompe ON
+//   ... arrosage (servo sans courant) ...
+//   7) pompe OFF  8) pause  9) servo se rattache et revient au neutre
+// =====================================================================
+#ifndef SERVO_MIN_ANGLE
+#define SERVO_MIN_ANGLE 15        // marge avant butee mecanique
+#endif
+#ifndef SERVO_MAX_ANGLE
+#define SERVO_MAX_ANGLE 165
+#endif
+#ifndef SERVO_STEP_DEG
+#define SERVO_STEP_DEG 1          // balayage lent = pic de courant faible
+#endif
+#ifndef SERVO_STEP_MS
+#define SERVO_STEP_MS 15
+#endif
+#ifndef SERVO_SETTLE_MS
+#define SERVO_SETTLE_MS 250       // stabilisation avant de couper le PWM
+#endif
+#ifndef PRE_PUMP_MS
+#define PRE_PUMP_MS 300           // pause entre coupure servo et demarrage pompe
+#endif
+#ifndef POST_PUMP_MS
+#define POST_PUMP_MS 600          // pause entre arret pompe et reprise du servo
+#endif
+#ifndef NET_QUIET_MS
+#define NET_QUIET_MS 600          // pas d'emission WiFi autour du demarrage/arret pompe
+#endif
+#ifndef SERVO_IDLE_DETACH_MS
+#define SERVO_IDLE_DETACH_MS 0    // 0 = le servo reste maintenu au repos
+#endif
+#ifndef SERVO_MOVE_TIMEOUT_MS
+#define SERVO_MOVE_TIMEOUT_MS 9000
+#endif
+#ifndef CRASH_LOCKOUT_MS
+#define CRASH_LOCKOUT_MS 10000    // refus des arrosages juste apres un plantage en cours d'arrosage
+#endif
+#ifndef CPU_MHZ
+#define CPU_MHZ 160               // 160 MHz au lieu de 240 : moins de courant, WiFi OK
+#endif
 
 // Network I/O runs on a different FreeRTOS task. Local pump timeout never waits for HTTP.
 struct Command { uint64_t id; bool stop; bool orient; int zone; uint32_t durationMs; };
@@ -17,18 +64,71 @@ portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 Snapshot shared;
 volatile uint32_t lastServerContact=0;
 volatile int lastHttpCode=0;
+volatile bool netBusy=false;          // vrai pendant un echange HTTP (emission WiFi)
+volatile uint32_t netQuietUntil=0;    // le reseau reste silencieux jusqu'a cette date
 Servo nozzle; DHTesp dht;
+Preferences state;                    // memoire non volatile : detection de plantage en arrosage
+bool wetFlag=false;
 uint64_t currentId=0; int phase=0,currentZone=0; bool latched=false;
-uint32_t phaseStart=0,durationMs=0,lastRead=0,lastEnd[2]={0,0},budget=0,servoDetachAt=0;
+uint32_t phaseStart=0,durationMs=0,lastRead=0,lastEnd[2]={0,0},budget=0,lockoutUntil=0;
+int servoAngle=NEUTRAL_ANGLE,servoTarget=NEUTRAL_ANGLE;
+uint32_t servoLastStep=0,servoSettledAt=0,servoReleasedAt=0,returnAt=0;
+bool returnPending=false;
 Snapshot sensors;
 
+// ---------------------------------------------------------------------
+// Etat "arrosage en cours" sauvegarde en flash (ecrit seulement quand il change)
+// ---------------------------------------------------------------------
+void setWet(bool v){
+  if(v==wetFlag)return;
+  wetFlag=v;
+  state.putUChar("wet",v?1:0);
+}
+
+// ---------------------------------------------------------------------
+// Servo : mouvement progressif non bloquant, PWM coupe pendant l'arrosage
+// ---------------------------------------------------------------------
+void servoAttach(){
+  if(nozzle.attached())return;
+  nozzle.setPeriodHertz(50);
+  nozzle.attach(PIN_SERVO,500,2400);
+  nozzle.write(servoAngle); // derniere position connue : pas de saut au re-attach
+}
+
+void servoRelease(){
+  if(!nozzle.attached())return;
+  nozzle.detach();
+  pinMode(PIN_SERVO,OUTPUT);
+  digitalWrite(PIN_SERVO,LOW); // broche pilotee a LOW : pas de bruit sur un fil flottant
+}
+
 void moveNozzle(int angle){
-  if(!nozzle.attached()){
-    nozzle.setPeriodHertz(50);
-    nozzle.attach(PIN_SERVO,500,2400);
-  }
-  nozzle.write(angle);
-  servoDetachAt=millis()+800; // Coupe le PWM apres positionnement : evite le courant de blocage pendant l'arrosage
+  returnPending=false;
+  servoTarget=constrain(angle,SERVO_MIN_ANGLE,SERVO_MAX_ANGLE);
+  servoAttach();
+  if(servoAngle==servoTarget)servoSettledAt=millis();
+}
+
+void servoUpdate(uint32_t now){
+  if(servoAngle==servoTarget)return;
+  servoAttach();
+  if(now-servoLastStep<SERVO_STEP_MS)return;
+  servoLastStep=now;
+  int d=servoTarget-servoAngle;
+  servoAngle+=(abs(d)<=SERVO_STEP_DEG)?d:(d>0?SERVO_STEP_DEG:-SERVO_STEP_DEG);
+  nozzle.write(servoAngle);
+  if(servoAngle==servoTarget)servoSettledAt=now;
+}
+
+bool servoReady(uint32_t now){
+  return servoAngle==servoTarget&&(uint32_t)(now-servoSettledAt)>=SERVO_SETTLE_MS;
+}
+
+void servoIdleDetach(uint32_t now){
+  if(SERVO_IDLE_DETACH_MS==0)return;
+  if(phase==1||phase==2||!nozzle.attached()||servoAngle!=servoTarget)return;
+  if((uint32_t)(now-servoSettledAt)<SERVO_IDLE_DETACH_MS)return;
+  servoRelease();
 }
 
 void pump(bool on){
@@ -47,9 +147,16 @@ void pump(bool on){
 }
 
 void endCycle(int result){
+  bool pumpWasOn=(phase==2);
   pump(false);
   if((phase==1||phase==2)&&currentZone>=1&&currentZone<=2)lastEnd[currentZone-1]=millis();
-  moveNozzle(NEUTRAL_ANGLE);
+  if(pumpWasOn)netQuietUntil=millis()+NET_QUIET_MS;
+  if(nozzle.attached()){
+    moveNozzle(NEUTRAL_ANGLE);            // pompe jamais allumee ici : retour immediat
+  }else{
+    returnPending=true;                   // pompe vient de s'arreter : on attend avant de relancer le servo
+    returnAt=millis()+POST_PUMP_MS;
+  }
   currentZone=0;
   phase=result;
 }
@@ -79,9 +186,9 @@ void readSensors(){
     }
   }
 
-  Serial.printf("raw1=%d raw2=%d | soil1=%.1f%%(%d) soil2=%.1f%%(%d) | T=%.1fC H=%.0f%%(dht=%s err=%d) | WiFi=%d(%ddBm) HTTP=%d DRY_RUN=%d\n",
+  Serial.printf("raw1=%d raw2=%d | soil1=%.1f%%(%d) soil2=%.1f%%(%d) | T=%.1fC H=%.0f%%(dht=%s err=%d) | WiFi=%d(%ddBm) HTTP=%d DRY_RUN=%d servo=%d>%d\n",
     r1,r2,sensors.z1,sensors.valid1,sensors.z2,sensors.valid2,sensors.temp,sensors.humidity,
-    dhtOk?"OK":"FALLBACK",(int)dht.getStatus(),WiFi.status()==WL_CONNECTED?1:0,WiFi.RSSI(),lastHttpCode,DRY_RUN);
+    dhtOk?"OK":"FALLBACK",(int)dht.getStatus(),WiFi.status()==WL_CONNECTED?1:0,WiFi.RSSI(),lastHttpCode,DRY_RUN,servoAngle,servoTarget);
 }
 
 void networkTask(void*){
@@ -105,6 +212,9 @@ void networkTask(void*){
       Serial.print("WiFi connecte! IP ESP32: ");
       Serial.println(WiFi.localIP());
     }
+    // Fenetre de silence : pas d'emission WiFi pendant le demarrage / l'arret de la pompe
+    if((int32_t)(millis()-netQuietUntil)<0){vTaskDelay(pdMS_TO_TICKS(40));continue;}
+    netBusy=true;
     Snapshot s;portENTER_CRITICAL(&mux);s=shared;portEXIT_CRITICAL(&mux);
     JsonDocument payload;
     payload["nozzle_zone"]=s.nozzleZone;
@@ -154,21 +264,41 @@ void networkTask(void*){
       http.end();
       client.stop();
     }
+    netBusy=false;
     vTaskDelay(pdMS_TO_TICKS((s.phase==1||s.phase==2)?1500:600));
   }
 }
 
 void setup(){
   pump(false); // default OFF before network / peripherals
+  setCpuFrequencyMhz(CPU_MHZ);
   Serial.begin(115200);
+  // Cause du dernier reset : 1=alimentation 3=logiciel 4=plantage 5/6/7=watchdog 9=BROWNOUT (chute de tension)
+  Serial.printf("Reset reason=%d\n",(int)esp_reset_reason());
   Serial.printf("Smart Irrigation boot | Pins: SOIL1=%d SOIL2=%d DHT=%d SERVO=%d PUMP=%d\n",
     PIN_SOIL1,PIN_SOIL2,PIN_DHT,PIN_SERVO,PIN_PUMP);
+
+  // Reprise apres plantage : si l'arrosage etait en cours au dernier arret, on le signale et on laisse la carte se stabiliser.
+  state.begin("irrstate",false);
+  if(state.getUChar("wet",0)==1){
+    uint32_t n=state.getUInt("crashes",0)+1;
+    state.putUInt("crashes",n);
+    state.putUChar("wet",0);
+    lockoutUntil=millis()+CRASH_LOCKOUT_MS;
+    Serial.printf(">>> REPRISE: la carte s'est arretee PENDANT un arrosage (compteur=%u). Arrosage refuse %lu s.\n",
+      (unsigned)n,(unsigned long)(CRASH_LOCKOUT_MS/1000));
+  }
+
   if(ENABLE_FLOAT_SWITCH)pinMode(PIN_FLOAT,INPUT_PULLUP);
   if(ENABLE_STOP_BUTTON)pinMode(PIN_STOP,INPUT_PULLUP);
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_SOIL1,ADC_11db);
   analogSetPinAttenuation(PIN_SOIL2,ADC_11db);
-  moveNozzle(NEUTRAL_ANGLE);
+  ESP32PWM::allocateTimer(0);ESP32PWM::allocateTimer(1);ESP32PWM::allocateTimer(2);ESP32PWM::allocateTimer(3);
+  // Position reelle inconnue au demarrage : on ecrit directement le neutre (pas de balayage).
+  servoAngle=servoTarget=constrain(NEUTRAL_ANGLE,SERVO_MIN_ANGLE,SERVO_MAX_ANGLE);
+  servoAttach();
+  servoSettledAt=millis();
   dht.setup(PIN_DHT,DHTesp::DHT22);
   commands=xQueueCreate(1,sizeof(Command));
   WiFi.mode(WIFI_STA);
@@ -176,18 +306,32 @@ void setup(){
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
   xTaskCreatePinnedToCore(networkTask,"network",10000,nullptr,1,nullptr,0);
+  enableLoopWDT(); // si loop() se fige plus de ~5 s, la carte redemarre (la pompe retombe a l'arret)
 }
 
 void loop(){
+  feedLoopWDT();
   uint32_t now=millis();
-  if(servoDetachAt&&(int32_t)(now-servoDetachAt)>=0){nozzle.detach();servoDetachAt=0;}
+  servoUpdate(now);
+  servoIdleDetach(now);
+  // Retour au neutre differe apres l'arret de la pompe (evite servo + relachement pompe en meme temps)
+  if(returnPending&&(int32_t)(now-returnAt)>=0){moveNozzle(NEUTRAL_ANGLE);setWet(false);}
   sensors.tank=ENABLE_FLOAT_SWITCH?(digitalRead(PIN_FLOAT)==LOW):MANUAL_TANK_CONFIRMED;
   bool physicalStop=ENABLE_STOP_BUTTON&&(digitalRead(PIN_STOP)==HIGH);
   if(physicalStop)latched=true;
   if(now-lastRead>=2500){readSensors();lastRead=now;}
-  bool linked=lastServerContact!=0&&(uint32_t)(now-lastServerContact)<10000;
+  uint32_t lsc=lastServerContact;
+  int32_t sinceContact=(int32_t)(now-lsc); // signe : le reseau peut mettre a jour lsc apres la lecture de now
+  bool linked=lsc!=0&&sinceContact<10000;
   int prevPhase=phase;
-  if((phase==1||phase==2)&&(!linked||!sensors.tank||latched||(currentZone==1?!sensors.valid1:!sensors.valid2)))endCycle(4);
+  if(phase==1||phase==2){
+    bool sensorOk=currentZone==1?sensors.valid1:sensors.valid2;
+    if(!linked||!sensors.tank||latched||!sensorOk){
+      Serial.printf(">>> STOP SECURITE: linked=%d tank=%d latched=%d sensorOk=%d dernierContact=%ldms\n",
+        linked,sensors.tank,latched,sensorOk,(long)sinceContact);
+      endCycle(4);
+    }
+  }
   Command cmd;
   if(xQueueReceive(commands,&cmd,0)==pdTRUE){
     if(cmd.stop){currentId=cmd.id;endCycle(4);}
@@ -203,7 +347,8 @@ void loop(){
       // Backend rearm is separate. Physical stop latch requires releasing button + board restart.
       bool cooled=cmd.zone>=1&&cmd.zone<=2&&(lastEnd[cmd.zone-1]==0||now-lastEnd[cmd.zone-1]>=15000);
       bool valid=cmd.zone==1?sensors.valid1:cmd.zone==2?sensors.valid2:false;
-      if((phase==1||phase==2)||!linked||!sensors.tank||latched||!valid||!cooled||cmd.durationMs<1000||cmd.durationMs>900000||budget+cmd.durationMs>3600000){
+      bool locked=(int32_t)(now-lockoutUntil)<0;
+      if((phase==1||phase==2)||locked||!linked||!sensors.tank||latched||!valid||!cooled||cmd.durationMs<1000||cmd.durationMs>900000||budget+cmd.durationMs>3600000){
         if(phase!=1&&phase!=2){currentId=cmd.id;phase=5;}
       }else{
         currentId=cmd.id;currentZone=cmd.zone;durationMs=cmd.durationMs;budget+=durationMs;pump(false);
@@ -211,7 +356,21 @@ void loop(){
       }
     }
   }
-  if(phase==1&&now-phaseStart>=1000){phase=2;phaseStart=now;pump(true);}
+  // Positionnement puis demarrage sequence de la pompe.
+  if(phase==1){
+    if(servoReady(now)){
+      if(nozzle.attached()){
+        setWet(true);                 // marque l'arrosage en flash AVANT le pic de courant
+        servoRelease();               // PWM servo coupe : plus aucun courant servo pendant l'arrosage
+        servoReleasedAt=now;
+      }else if(now-servoReleasedAt>=PRE_PUMP_MS&&(!netBusy||now-servoReleasedAt>=PRE_PUMP_MS+2000)){
+        netQuietUntil=now+NET_QUIET_MS; // pas d'emission WiFi pendant l'appel de courant de la pompe
+        phase=2;phaseStart=now;pump(true);
+      }
+    }else if(now-phaseStart>=SERVO_MOVE_TIMEOUT_MS){
+      Serial.println(">>> STOP: timeout positionnement servo");endCycle(4);
+    }
+  }
   if(phase==2&&now-phaseStart>=durationMs)endCycle(3);
   if(phase!=prevPhase)Serial.printf(">>> PHASE=%s\n",phases[phase]);
   sensors.nozzleZone=currentZone;sensors.id=currentId;sensors.phase=phase;sensors.emergency=latched;
