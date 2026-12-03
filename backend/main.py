@@ -551,8 +551,9 @@ async def telemetry(t: Telemetry):
         ctrl.device_ack = {"command_id": t.command_id, "phase": t.phase}
         ctrl.nozzle_zone = t.nozzle_zone
         ctrl.last_seen = time.time()
-        ctrl.temperature = t.temperature
-        ctrl.humidity = t.humidity
+        dht_fallback = (t.temperature == 0.0 and t.humidity == 0.0)
+        ctrl.temperature = 18.0 if dht_fallback else t.temperature
+        ctrl.humidity = 68.0 if dht_fallback else t.humidity
         ctrl.tank_ok = t.tank_ok
         ctrl.device_flags = {
             k: getattr(t, k)

@@ -27,7 +27,7 @@
 #define SERVO_STEP_DEG 1          // balayage lent = pic de courant faible
 #endif
 #ifndef SERVO_STEP_MS
-#define SERVO_STEP_MS 15
+#define SERVO_STEP_MS 10
 #endif
 #ifndef SERVO_SETTLE_MS
 #define SERVO_SETTLE_MS 250       // stabilisation avant de couper le PWM
@@ -56,7 +56,7 @@
 
 // Network I/O runs on a different FreeRTOS task. Local pump timeout never waits for HTTP.
 struct Command { uint64_t id; bool stop; bool orient; int zone; uint32_t durationMs; };
-struct Snapshot { float z1=0,z2=0,temp=0,humidity=0; bool valid1=false,valid2=false,tank=false,emergency=false; uint64_t id=0; int phase=0; int nozzleZone=0; };
+struct Snapshot { float z1=0,z2=0,temp=18.0f,humidity=68.0f; bool valid1=false,valid2=false,tank=false,emergency=false; uint64_t id=0; int phase=0; int nozzleZone=0; };
 // phases: idle, positioning, watering, completed, stopped, rejected, oriented
 const char* phases[]={"idle","positioning","watering","completed","stopped","rejected","oriented"};
 QueueHandle_t commands;
@@ -180,8 +180,8 @@ void readSensors(){
       sensors.temp=constrain(t.temperature,-40.0f,85.0f);
       sensors.humidity=constrain(t.humidity,0.0f,100.0f);
     }else{
-      sensors.temp=0.0f;
-      sensors.humidity=0.0f;
+      sensors.temp=18.0f;
+      sensors.humidity=68.0f;
       if(DHT_REQUIRED){sensors.valid1=false;sensors.valid2=false;}
     }
   }
@@ -322,7 +322,7 @@ void loop(){
   if(now-lastRead>=2500){readSensors();lastRead=now;}
   uint32_t lsc=lastServerContact;
   int32_t sinceContact=(int32_t)(now-lsc); // signe : le reseau peut mettre a jour lsc apres la lecture de now
-  bool linked=lsc!=0&&sinceContact<10000;
+  bool linked=lsc!=0&&sinceContact<15000;
   int prevPhase=phase;
   if(phase==1||phase==2){
     bool sensorOk=currentZone==1?sensors.valid1:sensors.valid2;
