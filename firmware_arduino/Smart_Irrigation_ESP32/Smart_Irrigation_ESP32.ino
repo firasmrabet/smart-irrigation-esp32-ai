@@ -6,6 +6,8 @@
 #include <DHTesp.h>
 #include <Preferences.h>
 #include <esp_system.h>
+#include "soc/soc.h"
+#include "soc/rtc_cntl_reg.h"
 #include "config.h"
 
 // =====================================================================
@@ -271,6 +273,7 @@ void networkTask(void*){
 
 void setup(){
   pump(false); // default OFF before network / peripherals
+  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0); // Evite les faux resets E BOD sur USB lors des pics WiFi/servo
   setCpuFrequencyMhz(CPU_MHZ);
   Serial.begin(115200);
   // Cause du dernier reset : 1=alimentation 3=logiciel 4=plantage 5/6/7=watchdog 9=BROWNOUT (chute de tension)
@@ -304,6 +307,7 @@ void setup(){
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
   WiFi.setAutoReconnect(true);
+  delay(200);
   WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
   xTaskCreatePinnedToCore(networkTask,"network",10000,nullptr,1,nullptr,0);
   enableLoopWDT(); // si loop() se fige plus de ~5 s, la carte redemarre (la pompe retombe a l'arret)
